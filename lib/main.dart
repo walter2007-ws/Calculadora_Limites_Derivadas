@@ -9,20 +9,15 @@ import 'package:image_picker/image_picker.dart';
 import 'calculo.dart';
 import 'cliente_ia.dart';
 
-// La clave se pasa al compilar: --dart-define=GEMINI_API_KEY=tu_clave
 const String _claveGemini = String.fromEnvironment('GEMINI_API_KEY');
 const String _modelo = 'gemini-3.5-flash-lite';
 
-// Fuente serif del sistema para las expresiones en texto plano.
 const String _fuenteMath = 'serif';
 
 enum Modo { derivada, pasos, definicion, limite }
 
 void main() => runApp(const DerivadasApp());
 
-// ---------------------------------------------------------------------------
-// Tema: tinta azul sobre papel, con un resaltador amarillo para la respuesta.
-// ---------------------------------------------------------------------------
 class DerivadasApp extends StatelessWidget {
   const DerivadasApp({super.key});
 
@@ -68,9 +63,6 @@ class _Marcador {
       _oscuro(c) ? const Color(0xFFFFE680) : const Color(0xFF1B2230);
 }
 
-// ---------------------------------------------------------------------------
-// Utilidades de formato
-// ---------------------------------------------------------------------------
 bool _envuelto(String t) {
   if (t.length < 2 || t[0] != '(' || t[t.length - 1] != ')') return false;
   var prof = 0;
@@ -85,7 +77,6 @@ bool _envuelto(String t) {
   return true;
 }
 
-/// Quita los paréntesis exteriores sobrantes y usa · para multiplicar.
 String _bonito(String s) {
   var t = s.trim();
   while (_envuelto(t)) {
@@ -94,8 +85,58 @@ String _bonito(String s) {
   return t.replaceAll('*', '·');
 }
 
-/// Dibuja una fórmula LaTeX. Si no se puede interpretar, muestra el texto de
-/// respaldo. Siempre recibe un color explícito para que se vea en modo oscuro.
+String? _fraccionTex(double v) {
+  if (v.isNaN || v.isInfinite) return null;
+  if (v == v.roundToDouble()) return v.toInt().toString();
+  final neg = v < 0;
+  final x = v.abs();
+  var h0 = 0, h1 = 1, k0 = 1, k1 = 0;
+  var y = x;
+  for (var i = 0; i < 12; i++) {
+    final a = y.floor();
+    final h2 = a * h1 + h0, k2 = a * k1 + k0;
+    h0 = h1;
+    h1 = h2;
+    k0 = k1;
+    k1 = k2;
+    if ((x - h1 / k1).abs() < 1e-5 * (1 + x)) break;
+    final f = y - a;
+    if (f < 1e-12) break;
+    y = 1 / f;
+  }
+  if (k1 > 1000 || (x - h1 / k1).abs() > 1e-5 * (1 + x)) return null;
+  if (k1 == 1) return '${neg ? '-' : ''}$h1';
+  return '${neg ? '-' : ''}\\frac{$h1}{$k1}';
+}
+
+String _texLimite(String veredicto) {
+  final s = veredicto.replaceFirst('L = ', '').trim();
+  if (s == '+∞') return r'+\infty';
+  if (s == '-∞') return r'-\infty';
+  final v = double.tryParse(s);
+  return (v == null ? null : _fraccionTex(v)) ?? s;
+}
+
+Widget _cajaLimite(
+  String tex, {
+  required Color borde,
+  required Color fondo,
+  required Color texto,
+}) {
+  return Align(
+    alignment: Alignment.centerLeft,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+      decoration: BoxDecoration(
+        color: fondo,
+        border: Border.all(color: borde, width: 2.5),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: _Formula(tex, tam: 32, color: texto, alterno: tex),
+    ),
+  );
+}
+
 class _Formula extends StatelessWidget {
   const _Formula(
     this.tex, {
@@ -129,9 +170,6 @@ class _Formula extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Pantalla principal
-// ---------------------------------------------------------------------------
 class Pantalla extends StatefulWidget {
   const Pantalla({super.key});
 
@@ -150,11 +188,9 @@ class _PantallaState extends State<Pantalla> {
   bool _leyendo = false;
   Uint8List? _foto;
 
-  // Vista previa en vivo de lo que se escribe
   String? _latexFuncion;
   bool _latexInvalido = false;
 
-  // Último resultado
   String? _resultado;
   String? _error;
   Modo _modoResultado = Modo.derivada;
@@ -197,9 +233,6 @@ class _PantallaState extends State<Pantalla> {
     super.dispose();
   }
 
-  /// Actualiza la vista previa. Devuelve true si algo cambió.
-  /// Mientras la expresión está incompleta ("x+"), conserva la última vista
-  /// válida y marca el estado como inválido.
   bool _calcularVista() {
     final texto = _fx.text.trim();
     String? nuevo = _latexFuncion;
@@ -221,7 +254,6 @@ class _PantallaState extends State<Pantalla> {
     return cambio;
   }
 
-  // Inserta texto en la posición del cursor.
   void _insertar(String t, {int retroceso = 0}) {
     final sel = _fx.selection;
     final texto = _fx.text;
@@ -234,7 +266,6 @@ class _PantallaState extends State<Pantalla> {
     _fxFoco.requestFocus();
   }
 
-  /// Convierte el texto del punto "a": número, inf, +inf, -inf, ∞, -∞.
   double? _parsearPunto(String t) {
     final s = t.trim().toLowerCase().replaceAll(',', '.').replaceAll('−', '-');
     const mas = ['inf', '+inf', '∞', '+∞', 'infinito', '+infinito'];
@@ -273,10 +304,10 @@ class _PantallaState extends State<Pantalla> {
             throw CalculoException(
                 'El valor de "x tiende a" no es válido. Usa un número, inf o -inf.');
           }
-          r = Calculo.limite(expr, a, _lado);
+          final pasosLim = a.isInfinite ? Calculo.limitePasos(expr, a) : '';
+          r = pasosLim.isNotEmpty ? pasosLim : Calculo.limite(expr, a, _lado);
       }
 
-      // LaTeX de la entrada y de la derivada (si falla, se usa texto plano)
       String? latIn;
       String? latDer;
       try {
@@ -285,7 +316,6 @@ class _PantallaState extends State<Pantalla> {
           latDer = Calculo.derivadaLatex(expr);
         }
       } on CalculoException {
-        // se queda en null
       }
 
       setState(() {
@@ -357,9 +387,6 @@ class _PantallaState extends State<Pantalla> {
     _calcular();
   }
 
-  // -------------------------------------------------------------------------
-  // Interfaz
-  // -------------------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -778,9 +805,6 @@ class _PantallaState extends State<Pantalla> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Tarjeta de resultado
-// ---------------------------------------------------------------------------
 class _TarjetaResultado extends StatelessWidget {
   const _TarjetaResultado({
     required this.modo,
@@ -873,6 +897,8 @@ class _TarjetaResultado extends StatelessWidget {
               child: switch (modo) {
                 Modo.derivada => _respuesta(context, "f'(x) = ${_bonito(texto)}"),
                 Modo.pasos => _cuerpoPasos(context),
+                Modo.limite when texto.contains('\t') =>
+                  _cuerpoPasos(context, limite: true),
                 Modo.definicion || Modo.limite => _cuerpoDefinicion(context),
               },
             ),
@@ -882,7 +908,6 @@ class _TarjetaResultado extends StatelessWidget {
     );
   }
 
-  // La respuesta final, con efecto de resaltador. Usa LaTeX si está disponible.
   Widget _respuesta(BuildContext context, String plano) {
     final color = _Marcador.texto(context);
     return Container(
@@ -911,11 +936,11 @@ class _TarjetaResultado extends StatelessWidget {
     );
   }
 
-  /// Texto que se copia con el botón. En "paso a paso" se arma una versión
-  /// legible (etiqueta: fórmula) en vez del texto crudo con tabuladores.
   String _textoParaCopiar() {
     if (modo == Modo.derivada) return _bonito(texto);
-    if (modo != Modo.pasos) return texto;
+    final esPasos =
+        modo == Modo.pasos || (modo == Modo.limite && texto.contains('\t'));
+    if (!esPasos) return texto;
     final b = StringBuffer();
     for (final l in texto.split('\n')) {
       final c = l.split('\t');
@@ -926,7 +951,6 @@ class _TarjetaResultado extends StatelessWidget {
     return b.toString().trim();
   }
 
-  // Igual que _respuesta, pero recibe el LaTeX ya completo ("f'(x) = ...").
   Widget _respuestaTex(BuildContext context, String tex) {
     return Container(
       width: double.infinity,
@@ -944,8 +968,17 @@ class _TarjetaResultado extends StatelessWidget {
     );
   }
 
-  // Cada línea: nivel \t tipo \t texto \t latex
-  Widget _cuerpoPasos(BuildContext context) {
+  Widget _recuadroLimite(BuildContext context, String tex) {
+    final cs = Theme.of(context).colorScheme;
+    return _cajaLimite(
+      tex,
+      borde: cs.error,
+      fondo: cs.surfaceContainerLowest,
+      texto: cs.onSurface,
+    );
+  }
+
+  Widget _cuerpoPasos(BuildContext context, {bool limite = false}) {
     final cs = Theme.of(context).colorScheme;
     final pasos = <Widget>[];
     String? finalTex;
@@ -1019,7 +1052,18 @@ class _TarjetaResultado extends StatelessWidget {
         ...pasos,
         if (finalTex != null) ...[
           const SizedBox(height: 16),
-          _respuestaTex(context, finalTex),
+          if (limite) ...[
+            Text(
+              'Resultado',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: cs.primary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _recuadroLimite(context, finalTex),
+          ] else
+            _respuestaTex(context, finalTex),
         ],
       ],
     );
@@ -1041,6 +1085,26 @@ class _TarjetaResultado extends StatelessWidget {
     }
     final existe = !veredicto.contains('NO existe');
     final tabla = lineas.sublist(0, idx).join('\n').trim();
+
+    if (modo == Modo.limite && existe) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _recuadroLimite(context, _texLimite(veredicto)),
+          if (motivo.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(motivo, style: TextStyle(color: cs.onSurfaceVariant)),
+          ],
+          const SizedBox(height: 16),
+          Text(
+            'Aproximación numérica',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 8),
+          _tablaMono(tabla),
+        ],
+      );
+    }
 
     final fondo = existe ? _Marcador.fondo(context) : cs.errorContainer;
     final color = existe ? _Marcador.texto(context) : cs.onErrorContainer;

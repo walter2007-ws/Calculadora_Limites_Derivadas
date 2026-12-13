@@ -2,7 +2,6 @@ import 'dart:ffi';
 import 'dart:io';
 import 'package:ffi/ffi.dart';
 
-/// Lado desde el que se calcula un límite.
 enum LadoLimite { izquierdo, derecho, ambos }
 
 class CalculoException implements Exception {
@@ -12,10 +11,9 @@ class CalculoException implements Exception {
   String toString() => mensaje;
 }
 
-// Carga la libreria que compila native/CMakeLists.txt (add_library(calculo ...))
 final DynamicLibrary _lib = Platform.isAndroid
     ? DynamicLibrary.open('libcalculo.so')
-    : DynamicLibrary.process(); // iOS
+    : DynamicLibrary.process();
 
 typedef _TxtC = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _TxtDart = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -33,6 +31,7 @@ final _derivadaLatex =
     _lib.lookupFunction<_TxtC, _TxtDart>('calc_derivada_latex');
 final _definicion = _lib.lookupFunction<_DefC, _DefDart>('calc_definicion');
 final _limite = _lib.lookupFunction<_LimC, _LimDart>('calc_limite');
+final _limitePasos = _lib.lookupFunction<_DefC, _DefDart>('calc_limite_pasos');
 final _evaluar = _lib.lookupFunction<_EvalC, _EvalDart>('calc_evaluar');
 final _error = _lib.lookupFunction<Pointer<Utf8> Function(),
     Pointer<Utf8> Function()>('calc_error');
@@ -40,7 +39,6 @@ final _liberar = _lib.lookupFunction<Void Function(Pointer<Utf8>),
     void Function(Pointer<Utf8>)>('calc_liberar');
 
 class Calculo {
-  // Lee el texto devuelto por C++, lo libera y lanza excepcion si fue nullptr.
   static String _leer(Pointer<Utf8> r) {
     if (r == nullptr) throw CalculoException(_error().toDartString());
     try {
@@ -62,10 +60,8 @@ class Calculo {
   static String derivar(String expr) => _texto(_derivar, expr);
   static String pasos(String expr) => _texto(_pasos, expr);
 
-  /// La funcion escrita por el usuario, en LaTeX.
   static String latex(String expr) => _texto(_latex, expr);
 
-  /// La derivada simplificada, en LaTeX.
   static String derivadaLatex(String expr) => _texto(_derivadaLatex, expr);
 
   static String definicion(String expr, double x0) {
@@ -77,8 +73,6 @@ class Calculo {
     }
   }
 
-  /// Límite de f(x) cuando x -> a. `a` puede ser double.infinity o
-  /// double.negativeInfinity (en ese caso `lado` se ignora).
   static String limite(String expr, double a, LadoLimite lado) {
     final p = expr.toNativeUtf8();
     try {
@@ -88,6 +82,15 @@ class Calculo {
         LadoLimite.ambos => 0,
       };
       return _leer(_limite(p, a, l));
+    } finally {
+      calloc.free(p);
+    }
+  }
+
+  static String limitePasos(String expr, double a) {
+    final p = expr.toNativeUtf8();
+    try {
+      return _leer(_limitePasos(p, a));
     } finally {
       calloc.free(p);
     }
